@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .config import Config
+from .task import write_atomic
 from .worktree import WorktreeError, git
 
 
@@ -114,7 +115,7 @@ def merge_into_base(config: Config, branch: str, message: str, task_file: Path) 
         return _merge_and_test(config, branch, message)
     finally:
         task_file.parent.mkdir(parents=True, exist_ok=True)  # a rollback may remove an emptied folder
-        task_file.write_text(saved, encoding="utf-8", newline="")
+        write_atomic(task_file, saved)
 
 
 def _merge_and_test(config: Config, branch: str, message: str) -> tuple[bool, str]:

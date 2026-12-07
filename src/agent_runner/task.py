@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -81,7 +83,7 @@ def parse_task(path: Path) -> Task:
     name = path.stem
     if not NAME_RE.match(name):
         raise TaskError(f"bad task name {name!r}: use lowercase letters, digits, dashes")
-    header, body = split_document(path.read_text(encoding="utf-8"))
+    header, body = split_document(read_text(path))
     sections = parse_sections(body)
     if "Plan" not in sections or not ITEM_RE.search(sections["Plan"]):
         raise TaskError("task has no '## Plan' with '- [ ] 1.' items")
@@ -99,20 +101,49 @@ def is_ready(task: Task, tasks: dict[str, Task]) -> bool:
     return all(d in tasks and tasks[d].status == "done" for d in task.depends_on)
 
 
+def read_text(path: Path) -> str:
+    """Read a task file; on Windows retry while another thread is replacing it."""
+    for attempt in range(50):
+        try:
+            return path.read_text(encoding="utf-8")
+        except PermissionError:
+            if attempt == 49:
+                raise
+            time.sleep(0.005)
+    raise AssertionError("unreachable")
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Write via a temp file and os.replace: a concurrent reader sees the old or the new text, never a half-written file."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8", newline="")
+    try:
+        for attempt in range(50):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:  # Windows: the target is open in another thread
+                if attempt == 49:
+                    raise
+                time.sleep(0.005)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def set_status(path: Path, status: str) -> None:
     """Rewrite the `status:` line in the header, keep the rest byte-for-byte."""
-    text = path.read_text(encoding="utf-8")
+    text = read_text(path)
     new, n = re.subn(r"(?m)^status:.*$", f"status: {status}", text, count=1)
     if n == 0:
         new = text.replace("---\n", f"---\nstatus: {status}\n", 1)
-    path.write_text(new, encoding="utf-8", newline="")
+    write_atomic(path, new)
 
 
 def append_log(path: Path, line: str) -> None:
     """Append a line under '## Log' (create the section if missing)."""
-    text = path.read_text(encoding="utf-8")
+    text = read_text(path)
     if not text.endswith("\n"):
         text += "\n"
     if not re.search(r"(?m)^## Log\s*$", text):
         text += "\n## Log\n"
-    path.write_text(text + f"- {line}\n", encoding="utf-8", newline="")
+    write_atomic(path, text + f"- {line}\n")

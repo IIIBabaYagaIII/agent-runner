@@ -60,3 +60,31 @@ def test_set_status_and_log_keep_lf(tmp_path):
     assert b"\r" not in raw
     t = parse_task(p)
     assert t.status == "running" and "- started" in t.sections["Log"]
+
+
+def test_concurrent_reader_never_sees_partial_file(tmp_path):
+    import threading
+
+    p = write(tmp_path, "a", "---\nstatus: todo\n---\n## Plan\n- [ ] 1. x\n")
+    stop = threading.Event()
+    errors: list[Exception] = []
+
+    def reader():
+        while not stop.is_set():
+            try:
+                load_tasks(tmp_path)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+                return
+
+    thread = threading.Thread(target=reader)
+    thread.start()
+    try:
+        for i in range(300):
+            set_status(p, "running" if i % 2 else "todo")
+            append_log(p, f"line {i}")
+    finally:
+        stop.set()
+        thread.join()
+    assert errors == []
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["a.md"]
