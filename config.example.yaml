@@ -1,0 +1,29 @@
+# Copy to agent-runner.yaml in the repository root and adjust.
+tasks_dir: tasks            # folder with task .md files, relative to the repo
+worktrees_dir: ../worktrees # where task worktrees are created, relative to the repo
+base_branch: main           # branch that task branches start from
+max_parallel: 2             # how many tasks `watch` runs at once
+time_limit_minutes: 30      # per-task wall-clock limit
+
+# Review stage (optional). Without `reviewer` a finished task just stays on its branch.
+reviewer: claude-reviewer   # an executor below; ideally another model
+test_command: ["pytest", "-q"]  # run in a temporary tree of the branch merged with the base
+max_rework: 2               # rework rounds before the task goes to a human
+
+# Placeholders in `command`: {task} {task_file} {prompt_file} {worktree}.
+# prompt_via: "stdin" sends the prompt on standard input,
+#             "file" only writes it to {prompt_file}.
+executors:
+  # Headless Claude Code; permissions.json is a Claude Code settings file
+  # that lists the tools the agent may use.
+  claude-code:
+    command: ["claude", "-p", "--settings", "permissions.json"]
+    prompt_via: stdin
+  # Reviewer: same CLI, but its settings file must not allow Edit or Write.
+  claude-reviewer:
+    command: ["claude", "-p", "--settings", "reviewer-permissions.json"]
+    prompt_via: stdin
+  # Any other CLI that can read a prompt file.
+  generic:
+    command: ["my-agent", "--prompt-file", "{prompt_file}"]
+    prompt_via: file
